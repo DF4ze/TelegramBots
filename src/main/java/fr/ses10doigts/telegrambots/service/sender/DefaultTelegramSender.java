@@ -3,6 +3,9 @@ package fr.ses10doigts.telegrambots.service.sender;
 import fr.ses10doigts.telegrambots.configuration.TelegramRetryProperties;
 import fr.ses10doigts.telegrambots.exception.TelegramForumErrorReason;
 import fr.ses10doigts.telegrambots.exception.TelegramForumException;
+import fr.ses10doigts.telegrambots.exception.TelegramSendErrorReason;
+import fr.ses10doigts.telegrambots.exception.TelegramSendException;
+import fr.ses10doigts.telegrambots.model.TelegramBotInfo;
 import fr.ses10doigts.telegrambots.model.TelegramButtonView;
 import fr.ses10doigts.telegrambots.model.TelegramForumAccessCheck;
 import fr.ses10doigts.telegrambots.model.TelegramForumTopic;
@@ -601,27 +604,136 @@ public class DefaultTelegramSender implements TelegramSender {
      */
     private TelegramMessageReference sendSingleMessage(Long chatId, Integer messageThreadId, String text, String parseMode, InlineKeyboardMarkup replyMarkup) {
         try {
-            SendMessage sendMessage = new SendMessage(chatId.toString(), text);
-            sendMessage.setDisableWebPagePreview(true);
-
-            if (messageThreadId != null) {
-                sendMessage.setMessageThreadId(messageThreadId);
-            }
-
-            if (parseMode != null) {
-                sendMessage.setParseMode(parseMode);
-            }
-
-            if (replyMarkup != null) {
-                sendMessage.setReplyMarkup(replyMarkup);
-            }
-
-            Message message = executeWithRetry("sendMessage", () -> client.execute(sendMessage));
-            return toReference(message, chatId);
+            return sendSingleMessageOrThrow(chatId, messageThreadId, text, parseMode, replyMarkup);
         } catch (Exception e) {
             log.error("Telegram sendMessage error", e);
             return null;
         }
+    }
+
+    private TelegramMessageReference sendSingleMessageOrThrow(Long chatId, Integer messageThreadId, String text, String parseMode, InlineKeyboardMarkup replyMarkup) throws Exception {
+        SendMessage sendMessage = new SendMessage(chatId.toString(), text);
+        sendMessage.setDisableWebPagePreview(true);
+
+        if (messageThreadId != null) {
+            sendMessage.setMessageThreadId(messageThreadId);
+        }
+
+        if (parseMode != null) {
+            sendMessage.setParseMode(parseMode);
+        }
+
+        if (replyMarkup != null) {
+            sendMessage.setReplyMarkup(replyMarkup);
+        }
+
+        Message message = executeWithRetry("sendMessage", () -> client.execute(sendMessage));
+        return toReference(message, chatId);
+    }
+
+    /**
+     * Variante de l'envoi de texte brut qui <b>lève</b> {@link TelegramSendException} au lieu de renvoyer {@code null}.
+     * Un texte trop long est découpé comme pour {@link #sendText} ; le premier morceau en échec interrompt l'envoi.
+     */
+    @Override
+    public TelegramMessageReference sendMessageOrThrow(Long chatId, String text) {
+        return sendMessageOrThrow(chatId, null, text);
+    }
+
+    @Override
+    public TelegramMessageReference sendMessageOrThrow(Long chatId, Integer messageThreadId, String text) {
+        try {
+            List<String> chunks = TelegramMessageSplitter.split(text);
+            if (chunks.isEmpty()) {
+                return sendSingleMessageOrThrow(chatId, messageThreadId, text, null, null);
+            }
+            TelegramMessageReference last = null;
+            for (String chunk : chunks) {
+                last = sendSingleMessageOrThrow(chatId, messageThreadId, chunk, null, null);
+            }
+            return last;
+        } catch (Exception e) {
+            throw toSendException("sendMessage", chatId, e);
+        }
+    }
+
+    /** Identité du bot via {@code getMe} ; lève {@link TelegramSendException} (UNAUTHORIZED si le token est rejeté). */
+    @Override
+    public TelegramBotInfo getBotInfo() {
+        try {
+            User me = executeWithRetry("getMe", () -> client.execute(new GetMe()));
+            return new TelegramBotInfo(me.getId(), me.getUserName());
+        } catch (Exception e) {
+            throw toSendException("getMe", null, e);
+        }
+    }
+
+    /**
+     * Classe une erreur Telegram en {@link TelegramSendException} (code HTTP, réponse de l'API, {@code retry_after}).
+     * Ne journalise jamais le token : seuls le code et la réponse de l'API sont repris.
+     */
+    TelegramSendException toSendException(String actionName, Long chatId, Exception e) {
+        if (e instanceof TelegramSendException already) {
+            return already;
+        }
+        Integer status = null;
+        Integer retryAfter = null;
+        String apiResponse = null;
+        if (e instanceof TelegramApiRequestException request) {
+            status = request.getErrorCode();
+            apiResponse = request.getApiResponse();
+            if (request.getParameters() != null) {
+                retryAfter = request.getParameters().getRetryAfter();
+            }
+        }
+        String lower = (apiResponse != null ? apiResponse : String.valueOf(e.getMessage())).toLowerCase();
+        if (status == null) {
+            status = statusFromMessage(lower);
+        }
+
+        TelegramSendErrorReason reason;
+        if (status == null) {
+            reason = e instanceof TelegramApiRequestException ? TelegramSendErrorReason.UNKNOWN : TelegramSendErrorReason.UNAVAILABLE;
+        } else if (status == 401) {
+            reason = TelegramSendErrorReason.UNAUTHORIZED;
+        } else if (status == 403) {
+            reason = TelegramSendErrorReason.BOT_BLOCKED;
+        } else if (status == 404 || (status == 400 && lower.contains("chat not found"))) {
+            reason = TelegramSendErrorReason.CHAT_NOT_FOUND;
+        } else if (status == 400) {
+            reason = TelegramSendErrorReason.BAD_REQUEST;
+        } else if (status == 429) {
+            reason = TelegramSendErrorReason.RATE_LIMITED;
+        } else if (status >= 500) {
+            reason = TelegramSendErrorReason.UNAVAILABLE;
+        } else {
+            reason = TelegramSendErrorReason.UNKNOWN;
+        }
+
+        String message = "Telegram " + actionName + " failed" + (chatId != null ? " for chatId=" + chatId : "")
+                + " [" + reason + (status != null ? ", http " + status : "") + "]"
+                + (apiResponse != null ? " " + apiResponse : "");
+        log.warn(message);
+        return new TelegramSendException(reason, status, retryAfter, message, e);
+    }
+
+    private static Integer statusFromMessage(String lowerMessage) {
+        if (lowerMessage.contains("401") || lowerMessage.contains("unauthorized")) {
+            return 401;
+        }
+        if (lowerMessage.contains("403") || lowerMessage.contains("forbidden")) {
+            return 403;
+        }
+        if (lowerMessage.contains("429") || lowerMessage.contains("too many requests")) {
+            return 429;
+        }
+        if (lowerMessage.contains("400 bad request") || lowerMessage.contains("bad request")) {
+            return 400;
+        }
+        if (lowerMessage.contains("404") || lowerMessage.contains("not found")) {
+            return 404;
+        }
+        return null;
     }
 
     /**

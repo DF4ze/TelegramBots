@@ -1,5 +1,6 @@
 package fr.ses10doigts.telegrambots.service.sender;
 
+import fr.ses10doigts.telegrambots.model.TelegramBotInfo;
 import fr.ses10doigts.telegrambots.model.TelegramForumAccessCheck;
 import fr.ses10doigts.telegrambots.model.TelegramForumTopic;
 import fr.ses10doigts.telegrambots.model.TelegramMessageReference;
@@ -39,6 +40,16 @@ public class SimpleTelegramSender {
 
     public TelegramMessageReference sendMessageAndGetReference(String botName, Long chatId, Integer messageThreadId, String text) {
         return resolveSender(botName).sendMessageAndGetReference(chatId, messageThreadId, text);
+    }
+
+    /** Envoi texte qui lève {@code TelegramSendException} en cas d'échec (cause typée), voir {@link TelegramSender#sendMessageOrThrow}. */
+    public TelegramMessageReference sendMessageOrThrow(String botName, Long chatId, String text) {
+        return resolveSender(botName).sendMessageOrThrow(chatId, text);
+    }
+
+    /** Identité du bot nommé ({@code getMe}), voir {@link TelegramSender#getBotInfo}. */
+    public TelegramBotInfo getBotInfo(String botName) {
+        return resolveSender(botName).getBotInfo();
     }
 
     public void sendMarkdownMessage(String botName, Long chatId, String text) {

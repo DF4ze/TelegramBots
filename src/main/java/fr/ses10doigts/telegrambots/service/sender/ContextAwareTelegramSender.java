@@ -1,5 +1,6 @@
 package fr.ses10doigts.telegrambots.service.sender;
 
+import fr.ses10doigts.telegrambots.model.TelegramBotInfo;
 import fr.ses10doigts.telegrambots.model.TelegramForumAccessCheck;
 import fr.ses10doigts.telegrambots.model.TelegramForumTopic;
 import fr.ses10doigts.telegrambots.model.TelegramMessageReference;
@@ -53,6 +54,21 @@ public class ContextAwareTelegramSender implements TelegramSender {
     @Override
     public TelegramMessageReference sendMessageAndGetReference(Long chatId, Integer messageThreadId, String text) {
         return resolveCurrentSender().sendMessageAndGetReference(chatId, messageThreadId, text);
+    }
+
+    @Override
+    public TelegramMessageReference sendMessageOrThrow(Long chatId, String text) {
+        return resolveCurrentSender().sendMessageOrThrow(chatId, resolveCurrentMessageThreadId(), text);
+    }
+
+    @Override
+    public TelegramMessageReference sendMessageOrThrow(Long chatId, Integer messageThreadId, String text) {
+        return resolveCurrentSender().sendMessageOrThrow(chatId, messageThreadId, text);
+    }
+
+    @Override
+    public TelegramBotInfo getBotInfo() {
+        return resolveCurrentSender().getBotInfo();
     }
 
     @Override

@@ -1,5 +1,7 @@
 package fr.ses10doigts.telegrambots.service.sender;
 
+import fr.ses10doigts.telegrambots.exception.TelegramSendException;
+import fr.ses10doigts.telegrambots.model.TelegramBotInfo;
 import fr.ses10doigts.telegrambots.model.TelegramForumAccessCheck;
 import fr.ses10doigts.telegrambots.model.TelegramForumTopic;
 import fr.ses10doigts.telegrambots.model.TelegramMessageReference;
@@ -18,6 +20,25 @@ public interface TelegramSender {
      * Envoie un message texte simple et retourne sa référence Telegram.
      */
     TelegramMessageReference sendMessageAndGetReference(Long chatId, String text);
+
+    /**
+     * Envoie un message texte simple et <b>lève</b> {@link TelegramSendException} en cas d'échec (au lieu de journaliser et
+     * renvoyer {@code null}) : l'appelant distingue ainsi un échec terminal (bot bloqué, token rejeté) d'un échec temporaire
+     * (réseau, limite de débit) via {@link TelegramSendException#getReason()}.
+     */
+    TelegramMessageReference sendMessageOrThrow(Long chatId, String text);
+
+    /**
+     * Comme {@link #sendMessageOrThrow(Long, String)}, dans un sujet précis d'un forum ({@code null} = hors sujet).
+     */
+    TelegramMessageReference sendMessageOrThrow(Long chatId, Integer messageThreadId, String text);
+
+    /**
+     * Identité du bot ({@code getMe}) : prouve que le token est accepté et donne le nom d'utilisateur (lien de liaison).
+     *
+     * @throws TelegramSendException {@code UNAUTHORIZED} si le token est rejeté, {@code UNAVAILABLE} si Telegram est injoignable
+     */
+    TelegramBotInfo getBotInfo();
 
     /**
      * Envoie un message Markdown V2 échappé sans exposer son identifiant.

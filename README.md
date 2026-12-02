@@ -625,6 +625,32 @@ TelegramMessageReference reference = TelegramMessageReference.builder()
 
 Elle sert à conserver les identifiants nécessaires pour rééditer ou supprimer un message plus tard.
 
+## Échecs d'envoi typés et santé du polling
+
+Les méthodes d'envoi classiques journalisent l'erreur et renvoient `null`. Pour distinguer un échec **terminal** d'un échec **temporaire**, utiliser :
+
+```java
+TelegramMessageReference sendMessageOrThrow(Long chatId, String text);
+TelegramMessageReference sendMessageOrThrow(Long chatId, Integer messageThreadId, String text);
+TelegramBotInfo getBotInfo();   // getMe : id + username, prouve que le token est accepté
+```
+
+Elles lèvent `TelegramSendException` (`getReason()`, `getHttpStatus()`, `getRetryAfterSeconds()`, `isRetryable()`) :
+
+| Raison | Origine | Retryable |
+|---|---|---|
+| `UNAUTHORIZED` | 401, token rejeté | non |
+| `BOT_BLOCKED` | 403, bot bloqué / chat jamais démarré | non |
+| `CHAT_NOT_FOUND` | 400 « chat not found » ou 404 | non |
+| `BAD_REQUEST` | autre 400 | non |
+| `RATE_LIMITED` | 429 (`retry_after`) | oui |
+| `UNAVAILABLE` | réseau, délai dépassé, 5xx | oui |
+| `UNKNOWN` | autre | oui |
+
+Le message ne contient jamais le token. `SimpleTelegramSender` expose les mêmes méthodes avec le nom du bot (`sendMessageOrThrow(botName, chatId, text)`, `getBotInfo(botName)`).
+
+**Santé du polling** : `TelegramBotRegistrationManager.getStatus(botId)` / `getStatuses()` renvoient un `TelegramBotStatus` (`registered`, `running` = session de polling réellement active, `lastError` = nom de l'exception d'enregistrement, `isPollingDown()`). Un bot dont le polling est désactivé n'est jamais signalé en panne.
+
 ## Sujets de forum (topics)
 
 Un groupe Telegram peut activer les **"Sujets"** (forum topics) : des sous-conversations
